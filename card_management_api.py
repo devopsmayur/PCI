@@ -33,10 +33,7 @@ class CardManagementAPI:
     # =========================================================================
     # VULNERABILITY: No authentication decorator, SQL injection, logging PAN
     # =========================================================================
-    @app.route('/api/v1/cards/<customer_id>', methods=['GET'])
-    def get_customer_cards(customer_id):
-        """Get all cards for a customer - NO AUTH CHECK!"""
-        db = sqlite3.connect('cards.db')
+    @app.route('/api/v1/cards/<customer_id>', methods=['GET
         cursor = db.cursor()
         
         # SQL Injection - direct string interpolation
