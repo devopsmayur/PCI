@@ -372,9 +372,4 @@ if __name__ == "__main__":
         customer_id="CUST001"
     )
     
-    print(f"Payment result: {test_result}")
-    
-    # Test authentication
-    auth = CustomerAuthentication()
-    login_result = auth.authenticate_user("admin", "admin123")
-    print(f"Login result: {login_result}")
+    print(
