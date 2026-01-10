@@ -28,7 +28,7 @@ ENCRYPTION_KEY = "MySecretKey12345"
 JWT_SECRET = "super-secret-jwt-key-do-not-share"
 
 # Stripe Secret Key
-STRIPE_SECRET_KEY = "sk_live_51ABC123XYZ789"
+STRIPE_SECRET_K
 
 
 class PaymentProcessor:
