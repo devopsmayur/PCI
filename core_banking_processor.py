@@ -1093,3 +1093,15 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("TEST COMPLETE")
     print("=" * 60)
+
+
+from pathlib import Path
+
+BASE = Path("/var/log").resolve()
+
+def read_log_file(self, log_path: str) -> str:
+    p = (BASE / log_path).resolve()
+    if not str(p).startswith(str(BASE)):
+        raise ValueError("Invalid log path")
+    return p.read_text()
+
