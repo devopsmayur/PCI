@@ -1053,14 +1053,7 @@ def process_api_request(request_data: Dict) -> Dict:
 # MAIN EXECUTION
 # ==============================================================================
 
-if __name__ == "__main__":
-    print("=" * 60)
-    print("PAYMENT PROCESSING SYSTEM - TEST MODE")
-    print("=" * 60)
-    
-    # Initialize services
-    processor = PaymentProcessor()
-    auth_service = AuthenticationService()
+if __name_)
     
     # Test payment processing
     print("\n[TEST] Processing payment...")
