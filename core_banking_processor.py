@@ -31,15 +31,7 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
 from enum import Enum
-from decimal import Decimal
-import threading
-import time
-
-# ==============================================================================
-# CONFIGURATION - CRITICAL VULNERABILITIES: HARDCODED SECRETS
-# ==============================================================================
-
-# Database Credentials (VIOLATION: PCI-DSS 2.2 - Hardcoded credentials)
+from decimal import D
 DB_CONFIG = {
     "host": "prod-db-cluster.bank-internal.com",
     "port": 5432,
