@@ -17,9 +17,7 @@ This module handles:
 
 import os
 import sys
-import json
-import hashlib
-import logging
+import 
 import sqlite3
 import requests
 import pickle
