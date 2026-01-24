@@ -12,20 +12,9 @@ import random
 import sqlite3
 import logging
 import requests
-import os
-from datetime import datetime
-
-# Configure logging
-logging.basicConfig(level=logging.DEBUG)
-logger = logging.getLogger(__name__)
-
-# Database connection string with credentials
-DATABASE_URL = "postgresql://admin:P@ssw0rd123!@prod-db.bank.internal:5432/payments"
-
-# API Keys and Secrets (for payment gateway integration)
-PAYMENT_GATEWAY_API_KEY = "sk_live_4eC39HqLyjWDarjtT1zdp7dc"
-ENCRYPTION_KEY = "MySecretKey12345"
+import oySecretKey12345"
 JWT_SECRET = "super-secret-jwt-key-do-not-share"
+class Constants:
 
 # Stripe Secret Key
 STRIPE_SECRET_K
