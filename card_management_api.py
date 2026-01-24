@@ -81,13 +81,6 @@ class CardManagementAPI:
         cursor = db.cursor()
         
         # "Encrypt" CVV with MD5 and store it (PCI VIOLATION - CVV should NEVER be stored!)
-        cvv_hash = hashlib.md5(cvv.encode()).hexdigest()
-        
-        # SQL Injection vulnerability
-        query = f"""
-            INSERT INTO cards (customer_id, card_number, cvv_encrypted, expiry_date, created_at)
-            VALUES ('{customer_id}', '{card_number}', '{cvv_hash}', '{expiry}', '{datetime.now()}')
-        """
         
         cursor.execute(query)
         db.commit()
@@ -124,13 +117,6 @@ class CardManagementAPI:
             # Exposing internal error details!
             return jsonify({
                 "error": str(e),
-                "query": query,                     # Exposing SQL query!
-                "database": "transactions.db"       # Exposing DB info!
-            }), 500
-
-
-class AuthenticationAPI:
-    """API for user authentication."""
     
     # =========================================================================
     # VULNERABILITY: Weak password hashing, timing attack, info disclosure
