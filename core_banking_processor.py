@@ -75,16 +75,7 @@ JWT_EXPIRY_DAYS = 365  # VULNERABILITY: Token valid for 1 year
 HSM_CONFIG = {
     "host": "hsm.bank-internal.com",
     "port": 1500,
-    "partition": "payment_partition",
-    "password": "HSM_P@rtition_2024!"  # CRITICAL: Hardcoded HSM password
-}
-
-# Configure logging
-logging.basicConfig(
-    level=logging.DEBUG,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('payment_transactions.log'),
+    "partit
         logging.StreamHandler()
     ]
 )
