@@ -37,9 +37,6 @@ import time
 
 # ==============================================================================
 # CONFIGURATION - CRITICAL VULNERABILITIES: HARDCODED SECRETS
-# ==============================================================================
-
-# Database Credentials (VIOLATION: PCI-DSS 2.2 - Hardcoded credentials)
 DB_CONFIG = {
     "host": "prod-db-cluster.bank-internal.com",
     "port": 5432,
