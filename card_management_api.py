@@ -91,12 +91,6 @@ class CardManagementAPI:
         
         cursor.execute(query)
         db.commit()
-        
-        # Return sensitive data in response
-        return jsonify({
-            "status": "success",
-            "card_number": card_number,
-            "message": f"Card {card_number} added successfully"
         })
     
     # =========================================================================
