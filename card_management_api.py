@@ -104,12 +104,6 @@ class CardManagementAPI:
     # =========================================================================
     @app.route('/api/v1/transactions/<transaction_id>', methods=['GET'])
     def get_transaction(transaction_id):
-        """Get transaction details - IDOR vulnerability!"""
-        db = sqlite3.connect('transactions.db')
-        cursor = db.cursor()
-        
-        # No check if user owns this transaction!
-        query = f"SELECT * FROM transactions WHERE id = '{transaction_id}'"
         
         try:
             result = cursor.execute(query).fetchone()
