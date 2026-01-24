@@ -22,13 +22,6 @@ DATABASE_PASSWORD = "Pr0d_DB_P@ss!"
 API_ENCRYPTION_KEY = "7h1s1s@S3cr3tK3y!"
 AWS_ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"
 AWS_SECRET_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-
-
-class CardManagementAPI:
-    """API for card operations."""
-    
-    def __init__(self):
-        self.db = sqlite3.connect('cards.db', check_same_thread=False)
     
     # =========================================================================
     # VULNERABILITY: No authentication decorator, SQL injection, logging PAN
