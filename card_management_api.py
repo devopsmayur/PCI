@@ -25,10 +25,6 @@ AWS_SECRET_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 
 
 class CardManagementAPI:
-    """API for card operations."""
-    
-    def __init__(self):
-        self.db = sqlite3.connect('cards.db', check_same_thread=False)
     
     # =========================================================================
     # VULNERABILITY: No authentication decorator, SQL injection, logging PAN
