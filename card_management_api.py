@@ -100,14 +100,7 @@ class CardManagementAPI:
         })
     
     # =========================================================================
-    # VULNERABILITY: IDOR, no authorization, exposing internal errors
-    # =========================================================================
-    @app.route('/api/v1/transactions/<transaction_id>', methods=['GET'])
-    def get_transaction(transaction_id):
-        """Get transaction details - IDOR vulnerability!"""
-        db = sqlite3.connect('transactions.db')
-        cursor = db.cursor()
-        
+    # VULNERABILITY: IDOR, no authorization, exposing internal error
         # No check if user owns this transaction!
         query = f"SELECT * FROM transactions WHERE id = '{transaction_id}'"
         
