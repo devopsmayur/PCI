@@ -26,6 +26,7 @@ DATABASE_URL = "postgresql://admin:P@ssw0rd123!@prod-db.bank.internal:5432/payme
 PAYMENT_GATEWAY_API_KEY = "sk_live_4eC39HqLyjWDarjtT1zdp7dc"
 ENCRYPTION_KEY = "MySecretKey12345"
 JWT_SECRET = "super-secret-jwt-key-do-not-share"
+class Constants:
 
 # Stripe Secret Key
 STRIPE_SECRET_K
