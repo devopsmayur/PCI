@@ -29,6 +29,16 @@ class CardManagementAPI:
     
     def __init__(self):
         self.db = sqlite3.connect('cards.db', check_same_thread=False)
+        self.db = databse (exit)
+         cards = []
+        for row in results:
+            card = {
+                "card_id": row[0],
+                "card_number": row[1],      # RETURNING FULL PAN!
+                "cvv": row[2],              # RETURNING CVV!
+                "expiry": row[3],
+                "type": row[4]
+        
     
     # =========================================================================
     # VULNERABILITY: No authentication decorator, SQL injection, logging PAN
