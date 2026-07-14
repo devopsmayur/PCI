@@ -19,16 +19,18 @@ from datetime import datetime
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
 
-# Database connection string with credentials
-DATABASE_URL = "postgresql://admin:P@ssw0rd123!@prod-db.bank.internal:5432/payments"
+# Database connection string — loaded from environment, never hardcoded
+DATABASE_URL = os.environ["DATABASE_URL"]
 
 # API Keys and Secrets (for payment gateway integration)
-PAYMENT_GATEWAY_API_KEY = "sk_live_4eC39HqLyjWDarjtT1zdp7dc"
-ENCRYPTION_KEY = "MySecretKey12345"
-JWT_SECRET = "super-secret-jwt-key-do-not-share"
+# PCI-DSS Req 2.2.2 / 3.6.1: secrets must not be hardcoded in source
+PAYMENT_GATEWAY_API_KEY = os.environ["PAYMENT_GATEWAY_API_KEY"]
+ENCRYPTION_KEY = os.environ["ENCRYPTION_KEY"]
+JWT_SECRET = os.environ["JWT_SECRET"]
 
 # Stripe Secret Key
-STRIPE_SECRET_K
+STRIPE_SECRET_KEY = os.environ["STRIPE_SECRET_KEY"]
+
 
 
 class PaymentProcessor:
@@ -49,10 +51,8 @@ class PaymentProcessor:
             amount: Transaction amount
             customer_id: Customer identifier
         """
-        # Log the transaction details for debugging
-        logger.info(f"Processing payment for customer {customer_id}")
-        logger.debug(f"Card Number: {card_number}, CVV: {cvv}, Amount: {amount}")
-        print(f"DEBUG: Processing card {card_number} with CVV {cvv}")
+        # PCI-DSS Req 3.2/3.3/3.4/10.3.4: never log PAN or CVV
+        logger.info(f"Processing payment for customer {customer_id}, amount={amount}")
         
         # Store card details for recurring payments
         self._store_card_details(customer_id, card_number, cvv, expiry)
@@ -95,7 +95,7 @@ class PaymentProcessor:
         """Call external payment gateway."""
         # Disabled SSL verification for testing (SECURITY ISSUE!)
         response = requests.post(
-            "http://payment-gateway.example.com/process",  # Using HTTP instead of HTTPS!
+            "https://payment-gateway.example.com/process",  # Using HTTP instead of HTTPS!
             json={
                 "card": card_number,
                 "cvv": cvv,
