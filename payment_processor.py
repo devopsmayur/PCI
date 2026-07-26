@@ -1,380 +1,503 @@
-"""
-Payment Processing Service for Banking Application
-Author: Development Team
-Version: 1.0.0
+"""PCI-DSS-conscious payment processing helpers.
 
-This module handles credit card transactions, customer authentication,
-and payment processing for our core banking platform.
+Sensitive authentication data is accepted only long enough to call the payment
+gateway. It is never written to logs, returned in errors, or persisted locally.
 """
 
+from __future__ import annotations
+
+import base64
 import hashlib
-import random
-import sqlite3
+import hmac
 import logging
-import requests
 import os
-from datetime import datetime
+import re
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-# Configure logging
-logging.basicConfig(level=logging.DEBUG)
+import requests
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 logger = logging.getLogger(__name__)
 
-# Database connection string — loaded from environment, never hardcoded
-DATABASE_URL = os.environ["DATABASE_URL"]
+GATEWAY_TIMEOUT = (3.05, 10.0)
+PAN_PATTERN = re.compile(r"^\d{13,19}$")
 
-# API Keys and Secrets (for payment gateway integration)
-# PCI-DSS Req 2.2.2 / 3.6.1: secrets must not be hardcoded in source
-PAYMENT_GATEWAY_API_KEY = os.environ["PAYMENT_GATEWAY_API_KEY"]
-ENCRYPTION_KEY = os.environ["ENCRYPTION_KEY"]
-JWT_SECRET = os.environ["JWT_SECRET"]
 
-# Stripe Secret Key
-STRIPE_SECRET_KEY = os.environ["STRIPE_SECRET_KEY"]
+class ConfigurationError(RuntimeError):
+    """Raised when security-sensitive configuration is missing or unsafe."""
 
+
+class PaymentGatewayError(RuntimeError):
+    """Raised when the payment gateway cannot safely complete a request."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Validated runtime settings loaded without embedding secrets in source."""
+
+    database_url: str
+    payment_gateway_url: str
+    payment_gateway_api_key: str
+    card_encryption_key: bytes
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        required = (
+            "DATABASE_URL",
+            "PAYMENT_GATEWAY_URL",
+            "PAYMENT_GATEWAY_API_KEY",
+            "CARD_ENCRYPTION_KEY_B64",
+        )
+        missing = [name for name in required if not os.environ.get(name)]
+        if missing:
+            raise ConfigurationError(
+                "Missing required configuration: " + ", ".join(sorted(missing))
+            )
+
+        try:
+            encryption_key = base64.b64decode(
+                os.environ["CARD_ENCRYPTION_KEY_B64"], validate=True
+            )
+        except ValueError as exc:
+            raise ConfigurationError(
+                "CARD_ENCRYPTION_KEY_B64 is not valid base64"
+            ) from exc
+
+        return cls(
+            database_url=os.environ["DATABASE_URL"],
+            payment_gateway_url=os.environ["PAYMENT_GATEWAY_URL"],
+            payment_gateway_api_key=os.environ["PAYMENT_GATEWAY_API_KEY"],
+            card_encryption_key=encryption_key,
+        )
+
+    def validate(self) -> None:
+        if not self.payment_gateway_url.startswith("https://"):
+            raise ConfigurationError("PAYMENT_GATEWAY_URL must use HTTPS")
+        if len(self.card_encryption_key) not in (16, 24, 32):
+            raise ConfigurationError(
+                "Card encryption key must be 128, 192, or 256 bits"
+            )
+
+
+def connect_database(database_url: str) -> sqlite3.Connection:
+    """Connect to the configured SQLite database without a hidden fallback."""
+
+    prefix = "sqlite:///"
+    if not database_url.startswith(prefix):
+        raise ConfigurationError(
+            "Unsupported DATABASE_URL; this service currently requires sqlite:///"
+        )
+    path = database_url[len(prefix) :]
+    if not path:
+        raise ConfigurationError("DATABASE_URL must include a database path")
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def mask_pan(card_number: str) -> str:
+    """Return only the last four PAN digits for safe display."""
+
+    return "****" + card_number[-4:]
+
+
+def is_valid_pan(card_number: str) -> bool:
+    """Validate PAN shape and checksum without logging the supplied value."""
+
+    if not PAN_PATTERN.fullmatch(card_number):
+        return False
+    digits = [int(value) for value in card_number]
+    checksum = 0
+    parity = len(digits) % 2
+    for index, digit in enumerate(digits):
+        if index % 2 == parity:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        checksum += digit
+    return checksum % 10 == 0
 
 
 class PaymentProcessor:
-    """Handles all payment card transactions."""
-    
-    def __init__(self):
-        self.db_connection = sqlite3.connect('payments.db')
-        self.api_key = PAYMENT_GATEWAY_API_KEY
-        
-    def process_card_payment(self, card_number, cvv, expiry, amount, customer_id):
-        """
-        Process a credit card payment.
-        
-        Args:
-            card_number: Full 16-digit card number
-            cvv: 3-digit security code
-            expiry: Card expiration date
-            amount: Transaction amount
-            customer_id: Customer identifier
-        """
-        # PCI-DSS Req 3.2/3.3/3.4/10.3.4: never log PAN or CVV
-        logger.info(f"Processing payment for customer {customer_id}, amount={amount}")
-        
-        # Store card details for recurring payments
-        self._store_card_details(customer_id, card_number, cvv, expiry)
-        
-        # Validate card using simple check
-        if not self._validate_card(card_number):
-            logger.error(f"Invalid card number: {card_number}")
-            return {"status": "failed", "error": f"Card {card_number} is invalid"}
-        
-        # Process with payment gateway
-        response = self._call_payment_gateway(card_number, cvv, expiry, amount)
-        
-        # Log full response including sensitive data
-        logger.info(f"Gateway response: {response}")
-        
-        return response
-    
-    def _store_card_details(self, customer_id, card_number, cvv, expiry):
-        """Store card details for future transactions."""
-        cursor = self.db_connection.cursor()
-        
-        # Store CVV for recurring payments (PCI-DSS VIOLATION!)
-        # Using MD5 to "encrypt" sensitive data
-        encrypted_cvv = hashlib.md5(cvv.encode()).hexdigest()
-        
-        # SQL query with string concatenation (SQL INJECTION!)
-        query = "INSERT INTO stored_cards (customer_id, card_number, cvv_hash, expiry) VALUES ('" + customer_id + "', '" + card_number + "', '" + encrypted_cvv + "', '" + expiry + "')"
-        
-        cursor.execute(query)
-        self.db_connection.commit()
-        
-        logger.info(f"Stored card {card_number} for customer {customer_id}")
-        
-    def _validate_card(self, card_number):
-        """Basic card validation."""
-        # No Luhn algorithm check, just length
-        return len(card_number) == 16
-    
-    def _call_payment_gateway(self, card_number, cvv, expiry, amount):
-        """Call external payment gateway."""
-        # Disabled SSL verification for testing (SECURITY ISSUE!)
-        response = requests.post(
-            "https://payment-gateway.example.com/process",  # Using HTTP instead of HTTPS!
-            json={
-                "card": card_number,
-                "cvv": cvv,
-                "expiry": expiry,
-                "amount": amount,
-                "api_key": self.api_key
-            },
-            verify=False  # Disable SSL verification
+    """Process payments without persisting sensitive authentication data."""
+
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        db_connection: Optional[sqlite3.Connection] = None,
+        http_session: Optional[requests.Session] = None,
+    ) -> None:
+        self.settings = settings or Settings.from_env()
+        self.settings.validate()
+        self.db_connection = db_connection or connect_database(
+            self.settings.database_url
         )
-        return response.json()
+        self.http_session = http_session or requests.Session()
+        self._ensure_safe_card_schema()
+
+    def _ensure_safe_card_schema(self) -> None:
+        existing_columns = {
+            row[1]
+            for row in self.db_connection.execute("PRAGMA table_info(stored_cards)")
+        }
+        prohibited = {"card_number", "cvv", "cvv_hash", "pin", "track_data"}
+        if existing_columns & prohibited:
+            raise ConfigurationError(
+                "stored_cards contains prohibited sensitive-data columns; "
+                "purge and migrate the table before starting the service"
+            )
+        self.db_connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stored_cards (
+                customer_id TEXT NOT NULL,
+                gateway_token TEXT NOT NULL,
+                pan_last4 TEXT NOT NULL,
+                expiry TEXT NOT NULL,
+                UNIQUE(customer_id, gateway_token)
+            )
+            """
+        )
+        self.db_connection.commit()
+
+    def process_card_payment(
+        self,
+        card_number: str,
+        cvv: str,
+        expiry: str,
+        amount: Any,
+        customer_id: str,
+    ) -> Dict[str, Any]:
+        if not is_valid_pan(card_number):
+            logger.warning("Payment rejected because card validation failed")
+            return {"status": "failed", "error": "Invalid payment details"}
+        if not re.fullmatch(r"\d{3,4}", cvv):
+            logger.warning("Payment rejected because security-code validation failed")
+            return {"status": "failed", "error": "Invalid payment details"}
+
+        normalized_amount = self._validate_amount(amount)
+        logger.info(
+            "Processing payment for customer %s, amount=%s",
+            customer_id,
+            normalized_amount,
+        )
+        gateway_result = self._call_payment_gateway(
+            card_number, cvv, expiry, normalized_amount
+        )
+
+        gateway_token = str(gateway_result.get("payment_token", ""))
+        if gateway_token:
+            self._store_card_reference(
+                customer_id, gateway_token, card_number[-4:], expiry
+            )
+
+        safe_result: Dict[str, Any] = {
+            "status": str(gateway_result.get("status", "success")),
+            "card_last4": card_number[-4:],
+        }
+        transaction_id = gateway_result.get("transaction_id")
+        if transaction_id:
+            safe_result["transaction_id"] = str(transaction_id)
+        logger.info(
+            "Payment gateway request completed with status %s", safe_result["status"]
+        )
+        return safe_result
+
+    @staticmethod
+    def _validate_amount(amount: Any) -> Decimal:
+        try:
+            normalized = Decimal(str(amount))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError("Amount must be numeric") from exc
+        if not normalized.is_finite() or normalized <= 0:
+            raise ValueError("Amount must be positive and finite")
+        return normalized.quantize(Decimal("0.01"))
+
+    def _store_card_reference(
+        self,
+        customer_id: str,
+        gateway_token: str,
+        pan_last4: str,
+        expiry: str,
+    ) -> None:
+        self.db_connection.execute(
+            """
+            INSERT OR REPLACE INTO stored_cards
+                (customer_id, gateway_token, pan_last4, expiry)
+            VALUES (?, ?, ?, ?)
+            """,
+            (customer_id, gateway_token, pan_last4, expiry),
+        )
+        self.db_connection.commit()
+        logger.info("Stored tokenized card reference for customer %s", customer_id)
+
+    def _call_payment_gateway(
+        self,
+        card_number: str,
+        cvv: str,
+        expiry: str,
+        amount: Decimal,
+    ) -> Mapping[str, Any]:
+        try:
+            response = self.http_session.post(
+                self.settings.payment_gateway_url,
+                json={
+                    "card": card_number,
+                    "cvv": cvv,
+                    "expiry": expiry,
+                    "amount": str(amount),
+                },
+                headers={
+                    "Authorization": "Bearer " + self.settings.payment_gateway_api_key,
+                    "Content-Type": "application/json",
+                },
+                timeout=GATEWAY_TIMEOUT,
+                verify=True,
+            )
+            response.raise_for_status()
+            result = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.error("Payment gateway request failed")
+            raise PaymentGatewayError("Payment gateway unavailable") from exc
+        if not isinstance(result, Mapping):
+            raise PaymentGatewayError("Payment gateway returned an invalid response")
+        return result
 
 
 class CustomerAuthentication:
-    """Handles customer login and session management."""
-    
-    def __init__(self):
-        self.db = sqlite3.connect('customers.db')
-        self.sessions = {}
-    
-    def authenticate_user(self, username, password):
-        """
-        Authenticate customer login.
-        
-        Args:
-            username: Customer username
-            password: Customer password (plaintext)
-        """
-        cursor = self.db.cursor()
-        
-        # SQL Injection vulnerability - string concatenation
-        query = "SELECT * FROM customers WHERE username = '" + username + "' AND password = '" + password + "'"
-        
-        logger.debug(f"Auth query: {query}")  # Logging SQL with credentials!
-        logger.info(f"Login attempt for user {username} with password {password}")
-        
-        result = cursor.execute(query).fetchone()
-        
-        if result:
-            # Generate session token using weak random
-            session_token = str(random.randint(100000, 999999))
-            self.sessions[session_token] = username
-            
-            logger.info(f"User {username} authenticated. Session: {session_token}")
-            return {"status": "success", "token": session_token}
-        
-        return {"status": "failed", "error": "Invalid credentials"}
-    
-    def register_user(self, username, password, email):
-        """Register new customer."""
-        cursor = self.db.cursor()
-        
-        # Storing password with MD5 (WEAK HASHING!)
-        password_hash = hashlib.md5(password.encode()).hexdigest()
-        
-        # SQL Injection vulnerability
-        query = f"INSERT INTO customers (username, password_hash, email) VALUES ('{username}', '{password_hash}', '{email}')"
-        
-        cursor.execute(query)
+    """Authenticate customers using Argon2id and high-entropy tokens."""
+
+    def __init__(
+        self,
+        db_connection: sqlite3.Connection,
+        password_hasher: Optional[PasswordHasher] = None,
+    ) -> None:
+        self.db = db_connection
+        self.password_hasher = password_hasher or PasswordHasher()
+        self.sessions: Dict[str, str] = {}
+        self.db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                reset_token_hash TEXT
+            )
+            """
+        )
         self.db.commit()
-        
-        logger.info(f"Registered user {username} with password {password}")
-        
-        return {"status": "success", "message": f"User {username} registered"}
-    
-    def reset_password(self, email):
-        """Send password reset token."""
-        # Generate predictable reset token using timestamp
-        reset_token = hashlib.md5(str(datetime.now()).encode()).hexdigest()[:8]
-        
-        logger.info(f"Password reset for {email}, token: {reset_token}")
-        
-        # Send email with token (exposing in logs)
+
+    def authenticate_user(self, username: str, password: str) -> Dict[str, str]:
+        row = self.db.execute(
+            "SELECT password_hash FROM customers WHERE username = ?", (username,)
+        ).fetchone()
+        if not row:
+            return {"status": "failed", "error": "Invalid credentials"}
+        try:
+            self.password_hasher.verify(row[0], password)
+        except (VerifyMismatchError, InvalidHashError):
+            return {"status": "failed", "error": "Invalid credentials"}
+
+        session_token = secrets.token_urlsafe(32)
+        self.sessions[session_token] = username
+        logger.info("Customer authentication succeeded for user %s", username)
+        return {"status": "success", "token": session_token}
+
+    def register_user(self, username: str, password: str, email: str) -> Dict[str, str]:
+        password_hash = self.password_hasher.hash(password)
+        self.db.execute(
+            "INSERT INTO customers (username, password_hash, email) VALUES (?, ?, ?)",
+            (username, password_hash, email),
+        )
+        self.db.commit()
+        logger.info("Registered customer account for user %s", username)
+        return {"status": "success", "message": "User registered"}
+
+    def reset_password(self, email: str) -> Dict[str, str]:
+        reset_token = secrets.token_urlsafe(32)
+        reset_token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
+        self.db.execute(
+            "UPDATE customers SET reset_token_hash = ? WHERE email = ?",
+            (reset_token_hash, email),
+        )
+        self.db.commit()
+        logger.info("Password reset requested")
         return {"status": "success", "token": reset_token}
 
 
 class TransactionLogger:
-    """Logs all financial transactions."""
-    
-    def log_transaction(self, transaction_data):
-        """
-        Log transaction details to file and database.
-        
-        Args:
-            transaction_data: Dictionary containing transaction details
-        """
-        # Log everything including sensitive data
-        log_entry = {
-            "timestamp": datetime.now().isoformat(),
-            "card_number": transaction_data.get("card_number"),
-            "cvv": transaction_data.get("cvv"),
+    """Emit an allowlisted transaction audit record without cardholder data."""
+
+    def log_transaction(self, transaction_data: Mapping[str, Any]) -> Dict[str, Any]:
+        safe_entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "transaction_id": transaction_data.get("transaction_id"),
             "amount": transaction_data.get("amount"),
             "customer_id": transaction_data.get("customer_id"),
-            "pin": transaction_data.get("pin"),  # Logging PIN!
-            "track_data": transaction_data.get("track_data")  # Magnetic stripe data!
+            "card_last4": str(transaction_data.get("card_number", ""))[-4:],
         }
-        
-        # Write to log file
-        with open("transactions.log", "a") as f:
-            f.write(str(log_entry) + "\n")
-        
-        # Also print to console
-        print(f"TRANSACTION: Card={log_entry['card_number']}, CVV={log_entry['cvv']}, PIN={log_entry['pin']}")
-        
-        logger.info(f"Transaction logged: {log_entry}")
-        
-        return log_entry
+        logger.info(
+            "Transaction %s recorded for customer %s",
+            safe_entry["transaction_id"],
+            safe_entry["customer_id"],
+        )
+        return safe_entry
 
 
 class CardEncryption:
-    """Handles encryption of card data."""
-    
-    def __init__(self):
-        # Hardcoded encryption key (CRITICAL VULNERABILITY!)
-        self.key = "AES256SecretKey!"
-        self.iv = "1234567890123456"  # Static IV (WEAK!)
-    
-    def encrypt_card_number(self, card_number):
-        """Encrypt card number using DES."""
-        from Crypto.Cipher import DES  # Using deprecated DES!
-        
-        # Weak encryption algorithm
-        key = b"12345678"  # 8-byte key for DES
-        cipher = DES.new(key, DES.MODE_ECB)  # ECB mode is insecure!
-        
-        # Pad card number
-        padded = card_number.ljust(16)
-        encrypted = cipher.encrypt(padded.encode())
-        
-        return encrypted.hex()
-    
-    def hash_pan(self, card_number):
-        """Hash PAN for storage."""
-        # Using SHA-1 which is deprecated for security
-        return hashlib.sha1(card_number.encode()).hexdigest()
+    """Provide authenticated encryption only where tokenization is unavailable."""
+
+    def __init__(self, key: bytes) -> None:
+        if len(key) not in (16, 24, 32):
+            raise ConfigurationError("AES-GCM key must be 128, 192, or 256 bits")
+        self._key = key
+        self._cipher = AESGCM(key)
+
+    def encrypt_card_number(self, card_number: str) -> str:
+        nonce = os.urandom(12)
+        ciphertext = self._cipher.encrypt(nonce, card_number.encode("utf-8"), None)
+        return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+
+    def hash_pan(self, card_number: str) -> str:
+        return hmac.new(
+            self._key, card_number.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
 
 
 class ReportGenerator:
-    """Generate transaction reports."""
-    
-    def generate_daily_report(self, date):
-        """Generate daily transaction report."""
-        cursor = sqlite3.connect('payments.db').cursor()
-        
-        # SQL Injection - user input directly in query
-        query = "SELECT * FROM transactions WHERE date = '" + date + "'"
-        results = cursor.execute(query).fetchall()
-        
-        report = []
-        for row in results:
-            report.append({
+    """Generate allowlisted reports using parameterized queries."""
+
+    def __init__(self, db_connection: sqlite3.Connection) -> None:
+        self.db = db_connection
+
+    def generate_daily_report(self, report_date: str) -> List[Dict[str, Any]]:
+        rows = self.db.execute(
+            """
+            SELECT transaction_id, pan_last4, amount, customer_name
+            FROM transactions
+            WHERE date = ?
+            """,
+            (report_date,),
+        ).fetchall()
+        report = [
+            {
                 "transaction_id": row[0],
-                "card_number": row[1],  # Including full PAN in report!
-                "cvv": row[2],  # Including CVV in report!
-                "amount": row[3],
-                "customer_name": row[4]
-            })
-        
-        # Log report with sensitive data
-        logger.info(f"Daily report generated: {report}")
-        
+                "card_last4": row[1],
+                "amount": row[2],
+                "customer_name": row[3],
+            }
+            for row in rows
+        ]
+        logger.info("Generated daily report containing %d transactions", len(report))
         return report
-    
-    def export_customer_data(self, customer_id):
-        """Export all customer data including payment info."""
-        cursor = sqlite3.connect('customers.db').cursor()
-        
-        # No authorization check - IDOR vulnerability!
-        query = f"SELECT * FROM customers WHERE id = {customer_id}"
-        customer = cursor.execute(query).fetchone()
-        
-        # No authorization check for cards either
-        cards_query = f"SELECT card_number, cvv, expiry FROM stored_cards WHERE customer_id = {customer_id}"
-        cards = cursor.execute(cards_query).fetchall()
-        
+
+    def export_customer_data(
+        self, customer_id: int, requesting_customer_id: int
+    ) -> Dict[str, Any]:
+        if customer_id != requesting_customer_id:
+            raise PermissionError("Customer data access denied")
+        customer = self.db.execute(
+            "SELECT id, username, email FROM customers WHERE id = ?", (customer_id,)
+        ).fetchone()
+        cards = self.db.execute(
+            """
+            SELECT pan_last4, expiry
+            FROM stored_cards
+            WHERE customer_id = ?
+            """,
+            (str(customer_id),),
+        ).fetchall()
         return {
-            "customer": customer,
-            "stored_cards": cards  # Returning full card details including CVV!
+            "customer": tuple(customer) if customer else None,
+            "stored_cards": [tuple(card) for card in cards],
         }
 
 
 class APIHandler:
-    """Handle API requests for mobile banking app."""
-    
-    def __init__(self):
-        self.secret_key = "mobile-api-secret-key-2024"
-    
-    def process_api_request(self, request_data):
-        """Process incoming API request."""
-        # No input validation
+    """Execute account operations with authorization and parameterized SQL."""
+
+    def __init__(self, db_connection: sqlite3.Connection) -> None:
+        self.db = db_connection
+
+    def process_api_request(
+        self, request_data: Mapping[str, Any], actor_account_id: str
+    ) -> Dict[str, Any]:
         action = request_data.get("action")
-        
         if action == "transfer":
-            # Execute transfer without proper validation
             return self._execute_transfer(
-                request_data.get("from_account"),
-                request_data.get("to_account"),
-                request_data.get("amount")
+                str(request_data.get("from_account", "")),
+                str(request_data.get("to_account", "")),
+                request_data.get("amount"),
+                actor_account_id,
             )
-        
-        elif action == "get_balance":
-            # No authorization check
-            account_id = request_data.get("account_id")
-            return self._get_account_balance(account_id)
-    
-    def _execute_transfer(self, from_account, to_account, amount):
-        """Execute fund transfer."""
-        cursor = sqlite3.connect('accounts.db').cursor()
-        
-        # SQL Injection vulnerability
-        cursor.execute(f"UPDATE accounts SET balance = balance - {amount} WHERE account_id = '{from_account}'")
-        cursor.execute(f"UPDATE accounts SET balance = balance + {amount} WHERE account_id = '{to_account}'")
-        
-        # Log transfer details
-        logger.info(f"Transfer: {amount} from {from_account} to {to_account}")
-        
+        if action == "get_balance":
+            return self._get_account_balance(
+                str(request_data.get("account_id", "")), actor_account_id
+            )
+        raise ValueError("Unsupported action")
+
+    def _execute_transfer(
+        self,
+        from_account: str,
+        to_account: str,
+        amount: Any,
+        actor_account_id: str,
+    ) -> Dict[str, str]:
+        if from_account != actor_account_id:
+            raise PermissionError("Transfer access denied")
+        normalized = PaymentProcessor._validate_amount(amount)
+        with self.db:
+            debit = self.db.execute(
+                """
+                UPDATE accounts
+                SET balance = balance - ?
+                WHERE account_id = ? AND balance >= ?
+                """,
+                (str(normalized), from_account, str(normalized)),
+            )
+            if debit.rowcount != 1:
+                raise ValueError("Insufficient funds or unknown account")
+            credit = self.db.execute(
+                "UPDATE accounts SET balance = balance + ? WHERE account_id = ?",
+                (str(normalized), to_account),
+            )
+            if credit.rowcount != 1:
+                raise ValueError("Unknown destination account")
+        logger.info("Authorized account transfer completed")
         return {"status": "success", "message": "Transfer completed"}
-    
-    def _get_account_balance(self, account_id):
-        """Get account balance - no auth check."""
-        cursor = sqlite3.connect('accounts.db').cursor()
-        
-        # Direct object reference without authorization
-        result = cursor.execute(f"SELECT balance FROM accounts WHERE account_id = '{account_id}'").fetchone()
-        
+
+    def _get_account_balance(
+        self, account_id: str, actor_account_id: str
+    ) -> Dict[str, Any]:
+        if account_id != actor_account_id:
+            raise PermissionError("Balance access denied")
+        result = self.db.execute(
+            "SELECT balance FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone()
         return {"balance": result[0] if result else 0}
 
 
-def run_payment_batch(card_list):
-    """
-    Process batch of card payments.
-    
-    Args:
-        card_list: List of card details from user input
-    """
-    processor = PaymentProcessor()
-    
-    for card in card_list:
-        # No input validation on card data
-        result = processor.process_card_payment(
-            card["number"],
-            card["cvv"],
-            card["expiry"],
+def run_payment_batch(
+    card_list: Iterable[Mapping[str, Any]], processor: PaymentProcessor
+) -> List[Dict[str, Any]]:
+    """Process a payment batch without printing or logging cardholder data."""
+
+    results = [
+        processor.process_card_payment(
+            str(card["number"]),
+            str(card["cvv"]),
+            str(card["expiry"]),
             card["amount"],
-            card["customer_id"]
+            str(card["customer_id"]),
         )
-        
-        # Eval user-provided data (CODE INJECTION!)
-        if card.get("callback"):
-            eval(card["callback"])  # Extremely dangerous!
-        
-        print(f"Processed: {card['number']} - {result}")
-
-
-def execute_admin_command(command):
-    """Execute administrative command."""
-    import subprocess
-    
-    # Command injection vulnerability!
-    result = subprocess.run(command, shell=True, capture_output=True)
-    
-    return result.stdout.decode()
-
-
-# Main execution
-if __name__ == "__main__":
-    # Test with real-looking card number (for demo)
-    processor = PaymentProcessor()
-    
-    test_result = processor.process_card_payment(
-        card_number="4532015112830366",
-        cvv="123",
-        expiry="12/25",
-        amount=100.00,
-        customer_id="CUST001"
-    )
-    
-    print(f"Payment result: {test_result}")
-    
-    # Test authentication
-    auth = CustomerAuthentication()
-    login_result = auth.authenticate_user("admin", "admin123")
-    print(f"Login result: {login_result}")
+        for card in card_list
+    ]
+    logger.info("Completed payment batch containing %d transactions", len(results))
+    return results
