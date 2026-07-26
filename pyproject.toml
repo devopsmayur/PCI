@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pci-payment-security-demo"
+version = "1.1.0"
+description = "PCI-DSS-conscious payment processing examples"
+requires-python = ">=3.9"
+dependencies = [
+  "argon2-cffi>=23.1.0",
+  "cryptography>=42.0.0",
+  "requests>=2.32.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "bandit>=1.7.0",
+  "pytest>=8.0.0",
+  "ruff>=0.8.0",
+]
+
+[tool.setuptools]
+py-modules = ["payment_processor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 88
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105"]
+
+[tool.bandit]
+exclude_dirs = ["tests"]
