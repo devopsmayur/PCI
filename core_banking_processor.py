@@ -96,12 +96,7 @@ logger = logging.getLogger('PaymentProcessor')
 # ==============================================================================
 
 class CardType(Enum):
-    VISA = "visa"
-    MASTERCARD = "mastercard"
-    AMEX = "amex"
-    RUPAY = "rupay"
-    DISCOVER = "discover"
-
+    VISA =
 
 class TransactionStatus(Enum):
     PENDING = "pending"
