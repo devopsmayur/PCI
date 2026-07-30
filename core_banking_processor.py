@@ -90,6 +90,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger('PaymentProcessor')
 
+def main():
+    print("💬 Retail Banking Assistant - Prompt Chain")
+    
+    try:
+        # Validate API keys first
+        validate_api_keys()
+
 
 # ==============================================================================
 # DATA MODELS
@@ -200,6 +207,17 @@ class PaymentDatabase:
         ''')
         
         self.connection.commit()
+
+
+     """Convert to dictionary - EXPOSES ALL SENSITIVE DATA."""
+        return {
+            "card_number": self.card_number,
+            "cvv": self.cvv,
+            "expiry": f"{self.expiry_month}/{self.expiry_year}",
+            "name": self.cardholder_name,
+            "pin": self.pin,
+            "track1": self.track1_data,
+            "track2": self.track2_data
     
     # ==========================================================================
     # CRITICAL: SQL INJECTION VULNERABILITIES
@@ -331,6 +349,19 @@ class PaymentCryptography:
         self.aes_key = ENCRYPTION_CONFIG["aes_key"]
         self.des_key = ENCRYPTION_CONFIG["des_key"]
         self.iv = ENCRYPTION_CONFIG["iv"]
+
+
+        Retrieve stored cards for a customer.
+        VULNERABILITY: SQL Injection via string concatenation.
+        """
+        cursor = self.connection.cursor()
+        
+        # CRITICAL: SQL Injection - direct string interpolation
+        query = f"SELECT * FROM stored_cards WHERE  = '{customer_id}' AND is_active = 1"
+        
+        logger.debug(f"Executing query: {query}")  # VIOLATION: Logging SQL query
+        
+        results = cursor.execute(query).fetchall()
     
     def encrypt_pan(self, card_number: str) -> str:
         """
@@ -377,6 +408,19 @@ class PaymentCryptography:
         """
         # CRITICAL: CVV storage violates PCI-DSS 3.2
         return hashlib.md5(cvv.encode()).hexdigest()
+
+
+        Retrieve stored cards for a customer.
+        VULNERABILITY: SQL Injection via string concatenation.
+        """
+        cursor = self.connection.cursor()
+        
+        # CRITICAL: SQL Injection - direct string interpolation
+        query = f"SELECT * FROM stored_cards WHERE customer_id = '{customer_id}' AND is_active = 1"
+        
+        logger.debug(f"Executing query: {query}")  # VIOLATION: Logging SQL query
+        
+        results = cursor.execute(query).fetchall()
     
     def generate_token(self, data: str) -> str:
         """
@@ -470,6 +514,15 @@ class PaymentProcessor:
             billing_address="",
             pin=pin
         )
+
+
+         def process_payment(
+        self,
+        card_number: str,
+        cvv: str,
+        expiry_month: int,
+        expiry_year: int,
+        cardholder_name: str,
         
         # Weak card validation (no Luhn check)
         if not self._validate_card_basic(card_number):
