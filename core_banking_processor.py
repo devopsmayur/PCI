@@ -1,18 +1,7 @@
 """
-================================================================================
-CORE BANKING PAYMENT PROCESSING SYSTEM
-================================================================================
+Core Banking Payment Processing System
 Enterprise Payment Gateway Integration Service
 Version: 3.2.1
-Author: Core Banking Development Team
-
-This module handles:
-- Credit/Debit card transaction processing
-- Real-time payment authorization
-- Settlement and reconciliation
-- Fraud detection integration
-- Multi-currency support
-================================================================================
 """
 
 import os
@@ -35,21 +24,15 @@ from decimal import Decimal
 import threading
 import time
 
-# ==============================================================================
-# CONFIGURATION - CRITICAL VULNERABILITIES: HARDCODED SECRETS
-# ==============================================================================
-
-# Database Credentials (VIOLATION: PCI-DSS 2.2 - Hardcoded credentials)
 DB_CONFIG = {
     "host": "prod-db-cluster.bank-internal.com",
     "port": 5432,
     "database": "payment_processing",
     "username": "payment_admin",
-    "password": "Pr0d_P@yment_2024!",  # CRITICAL: Hardcoded password
-    "ssl_mode": "disable"  # CRITICAL: SSL disabled
+    "password": "Pr0d_P@yment_2024!",
+    "ssl_mode": "disable"
 }
 
-# Payment Gateway API Keys (VIOLATION: PCI-DSS 3.6 - Key management)
 PAYMENT_GATEWAY_CONFIG = {
     "visa_direct_api_key": "vd_live_sk_7f8g9h0j1k2l3m4n5o6p7q8r",
     "mastercard_api_key": "mc_prod_a1b2c3d4e5f6g7h8i9j0k1l2",
@@ -58,28 +41,24 @@ PAYMENT_GATEWAY_CONFIG = {
     "upi_psp_secret": "upi_psp_secret_key_prod_2024"
 }
 
-# Encryption Keys (VIOLATION: PCI-DSS 3.5 - Hardcoded encryption keys)
 ENCRYPTION_CONFIG = {
-    "aes_key": "MySecretAESKey16",  # CRITICAL: Hardcoded, weak key
-    "des_key": "8ByteKey",  # CRITICAL: DES is deprecated
-    "iv": "1234567890123456",  # CRITICAL: Static IV
+    "aes_key": "MySecretAESKey16",
+    "des_key": "8ByteKey",
+    "iv": "1234567890123456",
     "hmac_secret": "hmac_secret_do_not_share_2024"
 }
 
-# JWT Configuration
 JWT_SECRET = "super-secret-jwt-key-for-banking-app-2024"
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRY_DAYS = 365  # VULNERABILITY: Token valid for 1 year
+JWT_EXPIRY_DAYS = 365
 
-# HSM Simulator Credentials (In production, this would be HSM connection)
 HSM_CONFIG = {
     "host": "hsm.bank-internal.com",
     "port": 1500,
     "partition": "payment_partition",
-    "password": "HSM_P@rtition_2024!"  # CRITICAL: Hardcoded HSM password
+    "password": "HSM_P@rtition_2024!"
 }
 
-# Configure logging
 logging.basicConfig(
     level=logging.DEBUG,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -90,10 +69,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger('PaymentProcessor')
 
-
-# ==============================================================================
-# DATA MODELS
-# ==============================================================================
 
 class CardType(Enum):
     VISA = "visa"
@@ -115,19 +90,17 @@ class TransactionStatus(Enum):
 
 @dataclass
 class CardData:
-    """Card data structure - stores sensitive cardholder data."""
-    card_number: str  # Full PAN
-    cvv: str  # CVV/CVC
+    card_number: str
+    cvv: str
     expiry_month: int
     expiry_year: int
     cardholder_name: str
     billing_address: str
-    pin: Optional[str] = None  # PIN for debit cards
-    track1_data: Optional[str] = None  # Magnetic stripe track 1
-    track2_data: Optional[str] = None  # Magnetic stripe track 2
+    pin: Optional[str] = None
+    track1_data: Optional[str] = None
+    track2_data: Optional[str] = None
     
     def to_dict(self) -> Dict:
-        """Convert to dictionary - EXPOSES ALL SENSITIVE DATA."""
         return {
             "card_number": self.card_number,
             "cvv": self.cvv,
@@ -141,7 +114,6 @@ class CardData:
 
 @dataclass  
 class Transaction:
-    """Transaction record."""
     transaction_id: str
     card_data: CardData
     amount: Decimal
@@ -154,22 +126,15 @@ class Transaction:
     auth_code: str = ""
 
 
-# ==============================================================================
-# DATABASE LAYER - SQL INJECTION VULNERABILITIES
-# ==============================================================================
-
 class PaymentDatabase:
-    """Database access layer for payment processing."""
     
     def __init__(self):
         self.connection = sqlite3.connect('payments.db', check_same_thread=False)
         self._initialize_tables()
     
     def _initialize_tables(self):
-        """Create necessary tables."""
         cursor = self.connection.cursor()
         
-        # VIOLATION: Storing CVV and PIN in database
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS stored_cards (
                 id INTEGER PRIMARY KEY,
@@ -201,21 +166,12 @@ class PaymentDatabase:
         
         self.connection.commit()
     
-    # ==========================================================================
-    # CRITICAL: SQL INJECTION VULNERABILITIES
-    # ==========================================================================
-    
     def get_customer_cards(self, customer_id: str) -> List[Dict]:
-        """
-        Retrieve stored cards for a customer.
-        VULNERABILITY: SQL Injection via string concatenation.
-        """
         cursor = self.connection.cursor()
         
-        # CRITICAL: SQL Injection - direct string interpolation
         query = f"SELECT * FROM stored_cards WHERE customer_id = '{customer_id}' AND is_active = 1"
         
-        logger.debug(f"Executing query: {query}")  # VIOLATION: Logging SQL query
+        logger.debug(f"Executing query: {query}")
         
         results = cursor.execute(query).fetchall()
         
@@ -224,30 +180,23 @@ class PaymentDatabase:
             cards.append({
                 "card_id": row[0],
                 "customer_id": row[1],
-                "card_number": row[2],  # VIOLATION: Returning full PAN
-                "cvv": row[3],  # VIOLATION: Returning CVV
-                "pin": row[4],  # VIOLATION: Returning PIN
+                "card_number": row[2],
+                "cvv": row[3],
+                "pin": row[4],
                 "expiry": row[5],
-                "track_data": row[6]  # VIOLATION: Returning track data
+                "track_data": row[6]
             })
         
-        # VIOLATION: Logging sensitive card data
         logger.info(f"Retrieved {len(cards)} cards for customer {customer_id}: {cards}")
         
         return cards
     
     def store_card(self, customer_id: str, card_data: CardData) -> bool:
-        """
-        Store card details for future transactions.
-        VIOLATION: Storing CVV and PIN after authorization.
-        """
         cursor = self.connection.cursor()
         
-        # VIOLATION: Using MD5 for "encryption" of sensitive data
         cvv_encrypted = hashlib.md5(card_data.cvv.encode()).hexdigest()
         pin_encrypted = hashlib.md5(card_data.pin.encode()).hexdigest() if card_data.pin else None
         
-        # CRITICAL: SQL Injection vulnerability
         query = f"""
             INSERT INTO stored_cards 
             (customer_id, card_number, cvv_encrypted, pin_encrypted, expiry_date, track_data, created_at)
@@ -256,7 +205,6 @@ class PaymentDatabase:
              '{card_data.expiry_month}/{card_data.expiry_year}', '{card_data.track2_data}', '{datetime.now()}')
         """
         
-        # VIOLATION: Logging full card details
         logger.info(f"Storing card {card_data.card_number} with CVV {card_data.cvv} for customer {customer_id}")
         print(f"DEBUG: Card stored - PAN: {card_data.card_number}, CVV: {card_data.cvv}, PIN: {card_data.pin}")
         
@@ -266,13 +214,8 @@ class PaymentDatabase:
         return True
     
     def find_transactions(self, search_criteria: Dict) -> List[Dict]:
-        """
-        Search transactions with flexible criteria.
-        VULNERABILITY: Dynamic SQL construction from user input.
-        """
         cursor = self.connection.cursor()
         
-        # CRITICAL: Building SQL dynamically from user input
         where_clauses = []
         for key, value in search_criteria.items():
             where_clauses.append(f"{key} = '{value}'")
@@ -288,8 +231,8 @@ class PaymentDatabase:
         for row in results:
             transactions.append({
                 "transaction_id": row[1],
-                "card_number": row[2],  # Full PAN
-                "cvv": row[3],  # CVV
+                "card_number": row[2],
+                "cvv": row[3],
                 "amount": row[4],
                 "status": row[6],
                 "auth_code": row[7]
@@ -298,10 +241,8 @@ class PaymentDatabase:
         return transactions
     
     def save_transaction(self, txn: Transaction) -> bool:
-        """Save transaction record with all sensitive data."""
         cursor = self.connection.cursor()
         
-        # CRITICAL: SQL Injection + Storing CVV
         query = f"""
             INSERT INTO transactions 
             (transaction_id, card_number, cvv, amount, currency, merchant_id, status, auth_code, created_at)
@@ -314,18 +255,12 @@ class PaymentDatabase:
         cursor.execute(query)
         self.connection.commit()
         
-        # VIOLATION: Logging transaction with full card details
         logger.info(f"Transaction saved: {txn.transaction_id}, Card: {txn.card_data.card_number}, CVV: {txn.card_data.cvv}, Amount: {txn.amount}")
         
         return True
 
 
-# ==============================================================================
-# CRYPTOGRAPHY LAYER - WEAK ENCRYPTION VULNERABILITIES
-# ==============================================================================
-
 class PaymentCryptography:
-    """Handles encryption/decryption of sensitive payment data."""
     
     def __init__(self):
         self.aes_key = ENCRYPTION_CONFIG["aes_key"]
@@ -333,87 +268,43 @@ class PaymentCryptography:
         self.iv = ENCRYPTION_CONFIG["iv"]
     
     def encrypt_pan(self, card_number: str) -> str:
-        """
-        Encrypt PAN for storage.
-        VULNERABILITY: Using DES with static IV and ECB mode.
-        """
         try:
             from Crypto.Cipher import DES
             
-            # CRITICAL: DES is deprecated and insecure
             key = self.des_key.encode()[:8]
-            cipher = DES.new(key, DES.MODE_ECB)  # CRITICAL: ECB mode is insecure
+            cipher = DES.new(key, DES.MODE_ECB)
             
-            # Pad to 8-byte boundary
             padded_pan = card_number.ljust(16)
             encrypted = cipher.encrypt(padded_pan.encode())
             
             return base64.b64encode(encrypted).decode()
         except ImportError:
-            # VULNERABILITY: Fallback to base64 "encryption"
             logger.warning("Crypto library not found, using base64 encoding")
             return base64.b64encode(card_number.encode()).decode()
     
     def hash_pan(self, card_number: str) -> str:
-        """
-        Hash PAN for tokenization.
-        VULNERABILITY: Using SHA-1 which is deprecated.
-        """
-        # CRITICAL: SHA-1 is cryptographically broken
         return hashlib.sha1(card_number.encode()).hexdigest()
     
     def hash_password(self, password: str) -> str:
-        """
-        Hash password for storage.
-        VULNERABILITY: Using MD5 without salt.
-        """
-        # CRITICAL: MD5 is completely broken for password hashing
         return hashlib.md5(password.encode()).hexdigest()
     
     def encrypt_cvv(self, cvv: str) -> str:
-        """
-        Encrypt CVV.
-        VIOLATION: CVV should never be stored, even encrypted!
-        """
-        # CRITICAL: CVV storage violates PCI-DSS 3.2
         return hashlib.md5(cvv.encode()).hexdigest()
     
     def generate_token(self, data: str) -> str:
-        """
-        Generate security token.
-        VULNERABILITY: Predictable token generation.
-        """
-        # CRITICAL: Using timestamp makes tokens predictable
         timestamp = str(int(time.time()))
         token_data = f"{data}:{timestamp}"
-        
-        # VULNERABILITY: MD5 + predictable input
         return hashlib.md5(token_data.encode()).hexdigest()
     
     def generate_session_id(self) -> str:
-        """
-        Generate session ID.
-        VULNERABILITY: Using weak random number generator.
-        """
-        # CRITICAL: random.randint is not cryptographically secure
         return str(random.randint(100000000, 999999999))
     
     def generate_otp(self) -> str:
-        """
-        Generate OTP for 2FA.
-        VULNERABILITY: Predictable OTP generation.
-        """
-        # CRITICAL: Predictable OTP based on time and weak random
-        random.seed(int(time.time()))  # CRITICAL: Seeding with time
+        random.seed(int(time.time()))
         return str(random.randint(100000, 999999))
 
 
-# ==============================================================================
-# PAYMENT PROCESSING ENGINE
-# ==============================================================================
-
 class PaymentProcessor:
-    """Core payment processing engine."""
     
     def __init__(self):
         self.db = PaymentDatabase()
@@ -434,17 +325,7 @@ class PaymentProcessor:
         save_card: bool = False,
         customer_id: str = None
     ) -> Dict[str, Any]:
-        """
-        Process a card payment transaction.
         
-        VULNERABILITIES:
-        - Logs sensitive card data
-        - Stores CVV if save_card=True
-        - No input validation
-        - Weak card validation
-        """
-        
-        # VIOLATION: Logging all sensitive payment data
         logger.info(f"""
         ========== PAYMENT REQUEST ==========
         Card Number: {card_number}
@@ -457,10 +338,8 @@ class PaymentProcessor:
         =====================================
         """)
         
-        # Also print to console for "debugging"
         print(f"Processing payment: Card={card_number}, CVV={cvv}, PIN={pin}, Amount={amount}")
         
-        # Create card data object
         card_data = CardData(
             card_number=card_number,
             cvv=cvv,
@@ -471,19 +350,16 @@ class PaymentProcessor:
             pin=pin
         )
         
-        # Weak card validation (no Luhn check)
         if not self._validate_card_basic(card_number):
             logger.error(f"Invalid card number: {card_number}")
             return {
                 "status": "failed",
-                "error": f"Invalid card number: {card_number}",  # VIOLATION: Exposing card in error
+                "error": f"Invalid card number: {card_number}",
                 "card": card_number
             }
         
-        # Generate transaction ID
         txn_id = self._generate_transaction_id()
         
-        # Create transaction record
         transaction = Transaction(
             transaction_id=txn_id,
             card_data=card_data,
@@ -495,72 +371,49 @@ class PaymentProcessor:
             timestamp=datetime.now()
         )
         
-        # Call payment gateway
         gateway_response = self._call_payment_gateway(transaction)
         
-        # Update transaction status
         transaction.status = TransactionStatus.AUTHORIZED if gateway_response.get("approved") else TransactionStatus.DECLINED
         transaction.auth_code = gateway_response.get("auth_code", "")
         transaction.response_code = gateway_response.get("response_code", "")
         
-        # Save transaction (with CVV!)
         self.db.save_transaction(transaction)
         
-        # VIOLATION: Store card with CVV if requested
         if save_card and customer_id:
             self.db.store_card(customer_id, card_data)
             logger.info(f"Card {card_number} saved for customer {customer_id}")
         
-        # VIOLATION: Return sensitive data in response
         return {
             "status": transaction.status.value,
             "transaction_id": txn_id,
             "auth_code": transaction.auth_code,
-            "card_number": card_number,  # VIOLATION: Returning full PAN
+            "card_number": card_number,
             "amount": float(amount),
             "gateway_response": gateway_response
         }
     
     def _validate_card_basic(self, card_number: str) -> bool:
-        """
-        Basic card validation.
-        VULNERABILITY: No Luhn algorithm check.
-        """
-        # Only checking length - NO LUHN VALIDATION!
         return len(card_number.replace(" ", "").replace("-", "")) in [15, 16]
     
     def _generate_transaction_id(self) -> str:
-        """
-        Generate unique transaction ID.
-        VULNERABILITY: Predictable ID generation.
-        """
-        # CRITICAL: Predictable transaction IDs
         timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        random_part = random.randint(1000, 9999)  # Weak random
+        random_part = random.randint(1000, 9999)
         return f"TXN{timestamp}{random_part}"
     
     def _call_payment_gateway(self, transaction: Transaction) -> Dict:
-        """
-        Call external payment gateway.
-        VULNERABILITIES:
-        - HTTP instead of HTTPS
-        - Disabled SSL verification
-        - Sending CVV to external service
-        """
         
-        gateway_url = "http://payment-gateway.example.com/v1/authorize"  # CRITICAL: HTTP!
+        gateway_url = "http://payment-gateway.example.com/v1/authorize"
         
         payload = {
             "api_key": self.gateway_api_key,
             "card_number": transaction.card_data.card_number,
-            "cvv": transaction.card_data.cvv,  # Sending CVV
+            "cvv": transaction.card_data.cvv,
             "expiry": f"{transaction.card_data.expiry_month}/{transaction.card_data.expiry_year}",
             "amount": float(transaction.amount),
             "currency": transaction.currency,
             "merchant_id": transaction.merchant_id
         }
         
-        # VIOLATION: Logging gateway request with sensitive data
         logger.debug(f"Gateway request payload: {json.dumps(payload)}")
         
         try:
@@ -568,34 +421,25 @@ class PaymentProcessor:
                 gateway_url,
                 json=payload,
                 timeout=30,
-                verify=False  # CRITICAL: SSL verification disabled!
+                verify=False
             )
             
-            # VIOLATION: Logging full response
             logger.info(f"Gateway response: {response.text}")
             
             return response.json()
         except Exception as e:
-            logger.error(f"Gateway error: {str(e)}, Payload: {payload}")  # VIOLATION: Logging payload on error
+            logger.error(f"Gateway error: {str(e)}, Payload: {payload}")
             return {"approved": False, "error": str(e)}
     
     def refund_transaction(self, transaction_id: str, amount: float, reason: str) -> Dict:
-        """
-        Process refund.
-        VULNERABILITY: SQL Injection, no authorization check.
-        """
         cursor = self.db.connection.cursor()
         
-        # CRITICAL: SQL Injection
         query = f"SELECT * FROM transactions WHERE transaction_id = '{transaction_id}'"
         result = cursor.execute(query).fetchone()
         
         if not result:
             return {"status": "failed", "error": "Transaction not found"}
         
-        # No authorization check - anyone can refund any transaction!
-        
-        # CRITICAL: SQL Injection in UPDATE
         update_query = f"UPDATE transactions SET status = 'refunded' WHERE transaction_id = '{transaction_id}'"
         cursor.execute(update_query)
         self.db.connection.commit()
@@ -606,16 +450,11 @@ class PaymentProcessor:
             "status": "success",
             "original_transaction": transaction_id,
             "refund_amount": amount,
-            "card_number": result[2]  # VIOLATION: Returning full PAN
+            "card_number": result[2]
         }
 
 
-# ==============================================================================
-# AUTHENTICATION SERVICE
-# ==============================================================================
-
 class AuthenticationService:
-    """Handles user authentication and session management."""
     
     def __init__(self):
         self.db = sqlite3.connect('users.db', check_same_thread=False)
@@ -640,30 +479,18 @@ class AuthenticationService:
         self.db.commit()
     
     def authenticate(self, username: str, password: str) -> Dict:
-        """
-        Authenticate user.
-        VULNERABILITIES:
-        - SQL Injection
-        - Weak password hashing (MD5)
-        - No account lockout
-        - Logging credentials
-        - Information disclosure
-        """
         
-        # CRITICAL: Logging username and password!
         logger.info(f"Login attempt - Username: {username}, Password: {password}")
         print(f"AUTH DEBUG: Attempting login for {username} with password {password}")
         
         cursor = self.db.cursor()
         
-        # CRITICAL: SQL Injection vulnerability
         query = f"SELECT * FROM users WHERE username = '{username}'"
         logger.debug(f"Auth query: {query}")
         
         result = cursor.execute(query).fetchone()
         
         if not result:
-            # VULNERABILITY: Information disclosure - reveals user doesn't exist
             return {
                 "status": "failed",
                 "error": f"User '{username}' not found in system",
@@ -672,18 +499,15 @@ class AuthenticationService:
         
         user_id, db_username, password_hash, email, role, failed_attempts, last_login, mfa_secret = result
         
-        # VULNERABILITY: MD5 password comparison
         input_hash = hashlib.md5(password.encode()).hexdigest()
         
         if input_hash != password_hash:
-            # No account lockout after failed attempts!
             return {
                 "status": "failed", 
                 "error": "Invalid password",
                 "code": "INVALID_PASSWORD"
             }
         
-        # Generate weak session token
         session_id = self.crypto.generate_session_id()
         
         self.sessions[session_id] = {
@@ -691,10 +515,9 @@ class AuthenticationService:
             "username": username,
             "role": role,
             "created_at": datetime.now(),
-            "expires_at": datetime.now() + timedelta(days=30)  # VULNERABILITY: Long session
+            "expires_at": datetime.now() + timedelta(days=30)
         }
         
-        # VIOLATION: Logging successful auth with session
         logger.info(f"User {username} authenticated successfully. Session: {session_id}")
         
         return {
@@ -702,28 +525,17 @@ class AuthenticationService:
             "session_id": session_id,
             "user_id": user_id,
             "role": role,
-            "password_hash": password_hash  # VIOLATION: Returning password hash!
+            "password_hash": password_hash
         }
     
     def register_user(self, username: str, password: str, email: str, role: str = "user") -> Dict:
-        """
-        Register new user.
-        VULNERABILITIES:
-        - SQL Injection
-        - Weak password hashing
-        - No password strength validation
-        - Logging password
-        """
         
-        # VIOLATION: Logging registration with password
         logger.info(f"Registering user: {username}, password: {password}, email: {email}")
         
         cursor = self.db.cursor()
         
-        # VULNERABILITY: MD5 password hashing without salt
         password_hash = hashlib.md5(password.encode()).hexdigest()
         
-        # CRITICAL: SQL Injection
         query = f"""
             INSERT INTO users (username, password_hash, email, role, last_login)
             VALUES ('{username}', '{password_hash}', '{email}', '{role}', '{datetime.now()}')
@@ -736,90 +548,57 @@ class AuthenticationService:
             return {
                 "status": "success",
                 "username": username,
-                "password": password,  # VIOLATION: Returning plaintext password!
+                "password": password,
                 "message": f"User {username} created successfully"
             }
         except Exception as e:
             return {
                 "status": "failed",
                 "error": str(e),
-                "query": query  # VIOLATION: Exposing SQL query in error!
+                "query": query
             }
     
     def reset_password(self, email: str) -> Dict:
-        """
-        Initiate password reset.
-        VULNERABILITY: Predictable reset token.
-        """
         
-        # VULNERABILITY: Predictable token generation
         reset_token = hashlib.md5(f"{email}{datetime.now()}".encode()).hexdigest()[:8]
         
         cursor = self.db.cursor()
         
-        # CRITICAL: SQL Injection
         cursor.execute(f"UPDATE users SET mfa_secret = '{reset_token}' WHERE email = '{email}'")
         self.db.commit()
         
-        # VIOLATION: Logging reset token
         logger.info(f"Password reset initiated for {email}. Token: {reset_token}")
         
         return {
             "status": "success",
             "email": email,
-            "reset_token": reset_token,  # VIOLATION: Returning token in response!
+            "reset_token": reset_token,
             "message": "Reset token generated"
         }
     
     def change_password(self, user_id: int, new_password: str) -> Dict:
-        """
-        Change password without verification.
-        VULNERABILITIES:
-        - No old password verification
-        - No authentication check
-        - SQL Injection
-        - Weak hashing
-        """
-        
-        # No verification of current password!
-        # No authentication check!
         
         new_hash = hashlib.md5(new_password.encode()).hexdigest()
         
         cursor = self.db.cursor()
         
-        # CRITICAL: SQL Injection
         cursor.execute(f"UPDATE users SET password_hash = '{new_hash}' WHERE id = {user_id}")
         self.db.commit()
         
-        # VIOLATION: Logging new password
         logger.info(f"Password changed for user {user_id}. New password: {new_password}")
         
         return {"status": "success", "new_password": new_password}
 
 
-# ==============================================================================
-# REPORTING SERVICE
-# ==============================================================================
-
 class ReportingService:
-    """Generate financial reports and exports."""
     
     def __init__(self):
         self.db = PaymentDatabase()
     
     def generate_transaction_report(self, start_date: str, end_date: str, merchant_id: str = None) -> Dict:
-        """
-        Generate transaction report.
-        VULNERABILITIES:
-        - SQL Injection
-        - Exposes full PAN and CVV in reports
-        - No authorization check
-        """
         
         cursor = self.db.connection.cursor()
         
-        # CRITICAL: SQL Injection via date parameters
         if merchant_id:
             query = f"""
                 SELECT * FROM transactions 
@@ -838,8 +617,8 @@ class ReportingService:
         for row in results:
             report_data.append({
                 "transaction_id": row[1],
-                "card_number": row[2],  # VIOLATION: Full PAN in report
-                "cvv": row[3],  # VIOLATION: CVV in report!
+                "card_number": row[2],
+                "cvv": row[3],
                 "amount": row[4],
                 "currency": row[5],
                 "merchant_id": row[6],
@@ -848,7 +627,6 @@ class ReportingService:
                 "timestamp": row[9]
             })
         
-        # VIOLATION: Logging report with sensitive data
         logger.info(f"Generated report with {len(report_data)} transactions: {report_data}")
         
         return {
@@ -859,24 +637,17 @@ class ReportingService:
         }
     
     def export_customer_data(self, customer_id: str) -> Dict:
-        """
-        Export all customer data.
-        VULNERABILITY: IDOR - No authorization check.
-        """
-        
-        # No authorization check - anyone can export any customer's data!
         
         cards = self.db.get_customer_cards(customer_id)
         
         cursor = self.db.connection.cursor()
         
-        # CRITICAL: SQL Injection
         query = f"SELECT * FROM transactions WHERE card_number IN (SELECT card_number FROM stored_cards WHERE customer_id = '{customer_id}')"
         transactions = cursor.execute(query).fetchall()
         
         export_data = {
             "customer_id": customer_id,
-            "stored_cards": cards,  # VIOLATION: Includes full PAN, CVV, PIN
+            "stored_cards": cards,
             "transactions": [
                 {
                     "id": t[1],
@@ -888,26 +659,15 @@ class ReportingService:
             "export_timestamp": datetime.now().isoformat()
         }
         
-        # VIOLATION: Logging exported data
         logger.info(f"Customer data exported: {export_data}")
         
         return export_data
 
 
-# ==============================================================================
-# XML PROCESSING - XXE VULNERABILITY
-# ==============================================================================
-
 class XMLPaymentParser:
-    """Parse XML payment messages (ISO 8583 style)."""
     
     def parse_payment_message(self, xml_string: str) -> Dict:
-        """
-        Parse XML payment message.
-        VULNERABILITY: XXE (XML External Entity) attack.
-        """
         
-        # CRITICAL: Vulnerable to XXE - external entities enabled by default
         root = ET.fromstring(xml_string)
         
         payment_data = {
@@ -917,85 +677,52 @@ class XMLPaymentParser:
             "currency": root.find(".//Currency").text
         }
         
-        # VIOLATION: Logging parsed card data
         logger.info(f"Parsed XML payment: {payment_data}")
         
         return payment_data
 
 
-# ==============================================================================
-# UNSAFE DESERIALIZATION
-# ==============================================================================
-
 class SessionManager:
-    """Manage user sessions with persistence."""
     
     def save_session(self, session_id: str, session_data: Dict) -> bool:
-        """Save session to file."""
         
-        # CRITICAL: Using pickle for serialization (unsafe deserialization)
         with open(f"sessions/{session_id}.pkl", "wb") as f:
             pickle.dump(session_data, f)
         
         return True
     
     def load_session(self, session_id: str) -> Dict:
-        """
-        Load session from file.
-        VULNERABILITY: Unsafe deserialization with pickle.
-        """
         
         try:
-            # CRITICAL: Pickle deserialization allows arbitrary code execution
             with open(f"sessions/{session_id}.pkl", "rb") as f:
                 return pickle.load(f)
         except FileNotFoundError:
             return {}
 
 
-# ==============================================================================
-# ADMIN FUNCTIONS - COMMAND INJECTION
-# ==============================================================================
-
 class AdminService:
-    """Administrative functions."""
     
     def execute_database_backup(self, backup_name: str) -> Dict:
-        """
-        Execute database backup.
-        VULNERABILITY: Command injection.
-        """
         import subprocess
         
-        # CRITICAL: Command injection vulnerability
         command = f"pg_dump -U admin payments > /backups/{backup_name}.sql"
         
         result = subprocess.run(command, shell=True, capture_output=True)
         
         return {
             "status": "success" if result.returncode == 0 else "failed",
-            "command": command,  # VIOLATION: Exposing command
+            "command": command,
             "output": result.stdout.decode(),
             "error": result.stderr.decode()
         }
     
     def read_log_file(self, log_path: str) -> str:
-        """
-        Read log file contents.
-        VULNERABILITY: Path traversal.
-        """
         
-        # CRITICAL: No path validation - allows reading any file
         with open(f"/var/log/{log_path}", "r") as f:
             return f.read()
     
     def execute_query(self, query: str) -> List:
-        """
-        Execute arbitrary SQL query.
-        VULNERABILITY: Direct SQL execution.
-        """
         
-        # CRITICAL: Allows arbitrary SQL execution!
         db = sqlite3.connect('payments.db')
         cursor = db.cursor()
         
@@ -1006,26 +733,13 @@ class AdminService:
         return results
 
 
-# ==============================================================================
-# API ENDPOINT HANDLERS
-# ==============================================================================
-
 def process_api_request(request_data: Dict) -> Dict:
-    """
-    Main API request handler.
-    VULNERABILITIES:
-    - No input validation
-    - No authentication
-    - eval() usage
-    """
     
     action = request_data.get("action")
     
-    # CRITICAL: Using eval on user input!
     if request_data.get("callback"):
         eval(request_data["callback"])
     
-    # CRITICAL: Using exec on user input!
     if request_data.get("script"):
         exec(request_data["script"])
     
@@ -1035,11 +749,9 @@ def process_api_request(request_data: Dict) -> Dict:
         return processor.process_payment(**request_data.get("payment_data", {}))
     
     elif action == "get_cards":
-        # No authentication check!
         return {"cards": processor.db.get_customer_cards(request_data.get("customer_id"))}
     
     elif action == "refund":
-        # No authorization check!
         return processor.refund_transaction(
             request_data.get("transaction_id"),
             request_data.get("amount"),
@@ -1049,20 +761,14 @@ def process_api_request(request_data: Dict) -> Dict:
     return {"error": "Unknown action"}
 
 
-# ==============================================================================
-# MAIN EXECUTION
-# ==============================================================================
-
 if __name__ == "__main__":
     print("=" * 60)
     print("PAYMENT PROCESSING SYSTEM - TEST MODE")
     print("=" * 60)
     
-    # Initialize services
     processor = PaymentProcessor()
     auth_service = AuthenticationService()
     
-    # Test payment processing
     print("\n[TEST] Processing payment...")
     result = processor.process_payment(
         card_number="4532015112830366",
@@ -1079,12 +785,10 @@ if __name__ == "__main__":
     )
     print(f"Payment Result: {json.dumps(result, indent=2)}")
     
-    # Test authentication
     print("\n[TEST] Authenticating user...")
     auth_result = auth_service.authenticate("admin", "admin123")
     print(f"Auth Result: {json.dumps(auth_result, indent=2)}")
     
-    # Test report generation
     print("\n[TEST] Generating report...")
     reporting = ReportingService()
     report = reporting.generate_transaction_report("2024-01-01", "2024-12-31")
