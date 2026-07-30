@@ -1093,3 +1093,114 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("TEST COMPLETE")
     print("=" * 60)
+
+
+
+# ==============================================================================
+# INTENTIONAL BUGGY CODE FOR TESTING
+# ==============================================================================
+
+class BuggyCache:
+    def __init__(self):
+        self.cache = {}
+        self.lock = threading.Lock()
+
+    def set(self, key, value):
+        # BUG: Not using lock for write (race condition)
+        self.cache[key] = value
+
+    def get(self, key):
+        # BUG: KeyError not handled
+        return self.cache[key]
+
+    def delete(self, key):
+        # BUG: Modifying dict during iteration
+        for k in self.cache:
+            if k == key:
+                del self.cache[k]
+
+
+def buggy_division(amount):
+    # BUG: Division by zero possibility
+    return amount / 0
+
+
+def buggy_date_parser(date_string):
+    # BUG: Wrong date format assumption, will raise ValueError
+    return datetime.strptime(date_string, "%Y/%d/%m")
+
+
+def buggy_transaction_sum(transactions):
+    total = 0
+    # BUG: amount may be Decimal, mixing with int improperly
+    for txn in transactions:
+        total += txn["amount"]
+    # BUG: Returning string instead of numeric type
+    return str(total)
+
+
+def buggy_file_writer(data):
+    # BUG: File not closed properly
+    f = open("temp_output.txt", "w")
+    f.write(data)
+    # Missing f.close()
+
+
+def buggy_random_selector(items):
+    # BUG: Off-by-one error (IndexError possible)
+    index = random.randint(0, len(items))
+    return items[index]
+
+
+class BuggyThreadManager:
+    def __init__(self):
+        self.threads = []
+
+    def start_threads(self):
+        for i in range(5):
+            t = threading.Thread(target=self.worker, args=(i,))
+            self.threads.append(t)
+            t.start()
+
+        # BUG: Joining current thread instead of child threads
+        threading.current_thread().join()
+
+    def worker(self, index):
+        # BUG: Shared mutable state without protection
+        global shared_counter
+        try:
+            shared_counter += 1
+        except:
+            shared_counter = 1
+
+
+def buggy_json_parser(data):
+    # BUG: Double parsing JSON (TypeError if already dict)
+    return json.loads(json.loads(data))
+
+
+def buggy_currency_converter(amount, rate):
+    # BUG: Silent precision loss
+    return float(Decimal(amount) * Decimal(rate))
+
+
+def buggy_list_modifier(items):
+    # BUG: Modifying list while iterating
+    for item in items:
+        if item % 2 == 0:
+            items.remove(item)
+    return items
+
+
+def buggy_auth_bypass(auth_service, username):
+    # BUG: Directly manipulating internal session store
+    fake_session = "999999999"
+    auth_service.sessions[fake_session] = {
+        "user_id": 0,
+        "username": username,
+        "role": "admin",
+        "created_at": datetime.now(),
+        "expires_at": datetime.now() + timedelta(days=365)
+    }
+    return fake_session
+
