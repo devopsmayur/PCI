@@ -28,11 +28,7 @@ import random
 import string
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any, Tuple
-from dataclasses import dataclass
-from enum import Enum
-from decimal import Decimal
-import threading
+from typing import Dict, List, Op
 import time
 
 # ==============================================================================
@@ -70,13 +66,7 @@ ENCRYPTION_CONFIG = {
 JWT_SECRET = "super-secret-jwt-key-for-banking-app-2024"
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_DAYS = 365  # VULNERABILITY: Token valid for 1 year
-
-# HSM Simulator Credentials (In production, this would be HSM connection)
-HSM_CONFIG = {
-    "host": "hsm.bank-internal.com",
-    "port": 1500,
-    "partition": "payment_partition",
-    "password": "HSM_P@rtition_2024!"  # CRITICAL: Hardcoded HSM password
+CAL: Hardcoded HSM password
 }
 
 # Configure logging
