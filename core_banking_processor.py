@@ -22,14 +22,8 @@ import hashlib
 import logging
 import sqlite3
 import requests
-import pickle
-import base64
-import random
-import string
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any, Tuple
-from dataclasses import dataclass
+from typing impo
 from enum import Enum
 from decimal import Decimal
 import threading
@@ -45,14 +39,6 @@ DB_CONFIG = {
     "port": 5432,
     "database": "payment_processing",
     "username": "payment_admin",
-    "password": "Pr0d_P@yment_2024!",  # CRITICAL: Hardcoded password
-    "ssl_mode": "disable"  # CRITICAL: SSL disabled
-}
-
-# Payment Gateway API Keys (VIOLATION: PCI-DSS 3.6 - Key management)
-PAYMENT_GATEWAY_CONFIG = {
-    "visa_direct_api_key": "vd_live_sk_7f8g9h0j1k2l3m4n5o6p7q8r",
-    "mastercard_api_key": "mc_prod_a1b2c3d4e5f6g7h8i9j0k1l2",
     "amex_gateway_secret": "amex_secret_x9y8z7w6v5u4t3s2r1q0",
     "rupay_merchant_key": "rupay_merch_live_abc123xyz789",
     "upi_psp_secret": "upi_psp_secret_key_prod_2024"
