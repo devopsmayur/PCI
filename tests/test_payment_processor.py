@@ -23,6 +23,13 @@ from payment_processor import (
 
 class FakeResponse:
     def __init__(self, payload=None, error=None):
+        """
+        Initialize a fake response with an optional payload and error.
+        
+        Parameters:
+            payload (dict, optional): Response data, defaulting to an empty dictionary.
+            error (Exception, optional): Error associated with the response.
+        """
         self.payload = payload or {}
         self.error = error
 
@@ -55,6 +62,16 @@ def settings():
 
 
 def build_processor(settings, payload=None):
+    """
+    Construct a payment processor configured with an in-memory database and fake gateway session.
+    
+    Parameters:
+    	settings: Payment processor configuration.
+    	payload (dict, optional): Gateway response payload used by the fake session.
+    
+    Returns:
+    	tuple: The configured payment processor, SQLite connection, and fake session.
+    """
     connection = sqlite3.connect(":memory:")
     session = FakeSession(
         FakeResponse(
