@@ -49,6 +49,15 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        """
+        Create settings from required environment variables.
+        
+        Returns:
+            Settings: Configuration loaded from the environment.
+        
+        Raises:
+            ConfigurationError: If a required variable is missing or the encryption key is not valid base64.
+        """
         required = (
             "DATABASE_URL",
             "PAYMENT_GATEWAY_URL",
@@ -78,6 +87,11 @@ class Settings:
         )
 
     def validate(self) -> None:
+        """Validate the payment gateway URL and card encryption key configuration.
+        
+        Raises:
+            ConfigurationError: If the gateway URL does not use HTTPS or the encryption key has an unsupported length.
+        """
         if not self.payment_gateway_url.startswith("https://"):
             raise ConfigurationError("PAYMENT_GATEWAY_URL must use HTTPS")
         if len(self.card_encryption_key) not in (16, 24, 32):
@@ -87,7 +101,18 @@ class Settings:
 
 
 def connect_database(database_url: str) -> sqlite3.Connection:
-    """Connect to the configured SQLite database without a hidden fallback."""
+    """
+    Connect to the configured SQLite database.
+    
+    Parameters:
+    	database_url (str): SQLite URL in the `sqlite:///` format.
+    
+    Returns:
+    	sqlite3.Connection: A SQLite connection configured to return row objects.
+    
+    Raises:
+    	ConfigurationError: If the URL uses an unsupported format or lacks a database path.
+    """
 
     prefix = "sqlite:///"
     if not database_url.startswith(prefix):
@@ -134,6 +159,7 @@ class PaymentProcessor:
         db_connection: Optional[sqlite3.Connection] = None,
         http_session: Optional[requests.Session] = None,
     ) -> None:
+        """Initialize the payment processor with validated settings and configured dependencies."""
         self.settings = settings or Settings.from_env()
         self.settings.validate()
         self.db_connection = db_connection or connect_database(
@@ -143,6 +169,12 @@ class PaymentProcessor:
         self._ensure_safe_card_schema()
 
     def _ensure_safe_card_schema(self) -> None:
+        """
+        Ensure that the stored-card table contains no prohibited sensitive-data columns and has the required tokenized-card schema.
+        
+        Raises:
+            ConfigurationError: If the existing table contains prohibited card-data columns.
+        """
         existing_columns = {
             row[1]
             for row in self.db_connection.execute("PRAGMA table_info(stored_cards)")
@@ -174,6 +206,19 @@ class PaymentProcessor:
         amount: Any,
         customer_id: str,
     ) -> Dict[str, Any]:
+        """
+        Process a card payment and return a safe payment result.
+        
+        Parameters:
+        	card_number (str): Payment card number.
+        	cvv (str): Card security code.
+        	expiry (str): Card expiration value.
+        	amount (Any): Payment amount.
+        	customer_id (str): Customer associated with the payment.
+        
+        Returns:
+        	Dict[str, Any]: Payment status, card last-four digits, and an optional transaction ID.
+        """
         if not is_valid_pan(card_number):
             logger.warning("Payment rejected because card validation failed")
             return {"status": "failed", "error": "Invalid payment details"}
@@ -211,6 +256,18 @@ class PaymentProcessor:
 
     @staticmethod
     def _validate_amount(amount: Any) -> Decimal:
+        """
+        Validate and normalize a payment amount to two decimal places.
+        
+        Parameters:
+        	amount (Any): The amount to validate.
+        
+        Returns:
+        	Decimal: A positive, finite amount rounded to cents.
+        
+        Raises:
+        	ValueError: If the amount is non-numeric, non-finite, or not positive.
+        """
         try:
             normalized = Decimal(str(amount))
         except (InvalidOperation, ValueError) as exc:
@@ -226,6 +283,7 @@ class PaymentProcessor:
         pan_last4: str,
         expiry: str,
     ) -> None:
+        """Store a tokenized card reference and its non-sensitive metadata for a customer."""
         self.db_connection.execute(
             """
             INSERT OR REPLACE INTO stored_cards
@@ -244,6 +302,21 @@ class PaymentProcessor:
         expiry: str,
         amount: Decimal,
     ) -> Mapping[str, Any]:
+        """
+        Submit payment details to the configured gateway and retrieve its response.
+        
+        Parameters:
+            card_number (str): Card number to submit.
+            cvv (str): Card verification value to submit.
+            expiry (str): Card expiration date to submit.
+            amount (Decimal): Payment amount.
+        
+        Returns:
+            Mapping[str, Any]: The gateway response.
+        
+        Raises:
+            PaymentGatewayError: If the request fails or the gateway response is invalid.
+        """
         try:
             response = self.http_session.post(
                 self.settings.payment_gateway_url,
@@ -278,6 +351,12 @@ class CustomerAuthentication:
         db_connection: sqlite3.Connection,
         password_hasher: Optional[PasswordHasher] = None,
     ) -> None:
+        """Initialize customer authentication storage and password hashing dependencies.
+        
+        Parameters:
+            db_connection (sqlite3.Connection): Database connection used to store customer records.
+            password_hasher (Optional[PasswordHasher]): Password hasher to use for authentication; a default hasher is created when omitted.
+        """
         self.db = db_connection
         self.password_hasher = password_hasher or PasswordHasher()
         self.sessions: Dict[str, str] = {}
@@ -295,6 +374,16 @@ class CustomerAuthentication:
         self.db.commit()
 
     def authenticate_user(self, username: str, password: str) -> Dict[str, str]:
+        """
+        Authenticate a customer and create an in-memory session on successful verification.
+        
+        Parameters:
+        	username (str): Customer username.
+        	password (str): Customer password.
+        
+        Returns:
+        	Dict[str, str]: A success status with a session token, or a generic failure status for invalid credentials.
+        """
         row = self.db.execute(
             "SELECT password_hash FROM customers WHERE username = ?", (username,)
         ).fetchone()
@@ -311,6 +400,17 @@ class CustomerAuthentication:
         return {"status": "success", "token": session_token}
 
     def register_user(self, username: str, password: str, email: str) -> Dict[str, str]:
+        """
+        Register a customer account with a securely hashed password.
+        
+        Parameters:
+            username (str): Username for the new account.
+            password (str): Plaintext password to hash before storage.
+            email (str): Email address associated with the account.
+        
+        Returns:
+            Dict[str, str]: A success status and confirmation message.
+        """
         password_hash = self.password_hasher.hash(password)
         self.db.execute(
             "INSERT INTO customers (username, password_hash, email) VALUES (?, ?, ?)",
@@ -321,6 +421,15 @@ class CustomerAuthentication:
         return {"status": "success", "message": "User registered"}
 
     def reset_password(self, email: str) -> Dict[str, str]:
+        """
+        Generate a password-reset token for the specified email address and store only its hash.
+        
+        Parameters:
+            email (str): Email address associated with the customer account.
+        
+        Returns:
+            Dict[str, str]: A success status and the plaintext reset token.
+        """
         reset_token = secrets.token_urlsafe(32)
         reset_token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
         self.db.execute(
@@ -336,6 +445,15 @@ class TransactionLogger:
     """Emit an allowlisted transaction audit record without cardholder data."""
 
     def log_transaction(self, transaction_data: Mapping[str, Any]) -> Dict[str, Any]:
+        """
+        Create a safe audit record containing selected transaction details.
+        
+        Parameters:
+        	transaction_data (Mapping[str, Any]): Transaction information from which the audit fields are selected.
+        
+        Returns:
+        	Dict[str, Any]: An audit record containing the timestamp, transaction identifier, amount, customer identifier, and final four card digits.
+        """
         safe_entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "transaction_id": transaction_data.get("transaction_id"),
@@ -355,17 +473,44 @@ class CardEncryption:
     """Provide authenticated encryption only where tokenization is unavailable."""
 
     def __init__(self, key: bytes) -> None:
+        """
+        Initialize AES-GCM encryption with a key of a supported length.
+        
+        Parameters:
+            key (bytes): AES encryption key containing 128, 192, or 256 bits.
+        
+        Raises:
+            ConfigurationError: If the key length is not supported.
+        """
         if len(key) not in (16, 24, 32):
             raise ConfigurationError("AES-GCM key must be 128, 192, or 256 bits")
         self._key = key
         self._cipher = AESGCM(key)
 
     def encrypt_card_number(self, card_number: str) -> str:
+        """
+        Encrypt a card number using authenticated encryption.
+        
+        Parameters:
+        	card_number (str): The card number to encrypt.
+        
+        Returns:
+        	str: URL-safe base64-encoded ciphertext containing the encryption nonce.
+        """
         nonce = os.urandom(12)
         ciphertext = self._cipher.encrypt(nonce, card_number.encode("utf-8"), None)
         return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
 
     def hash_pan(self, card_number: str) -> str:
+        """
+        Compute a keyed SHA-256 digest for a card number.
+        
+        Parameters:
+        	card_number (str): The card number to digest.
+        
+        Returns:
+        	str: The hexadecimal HMAC-SHA256 digest.
+        """
         return hmac.new(
             self._key, card_number.encode("utf-8"), hashlib.sha256
         ).hexdigest()
@@ -375,9 +520,23 @@ class ReportGenerator:
     """Generate allowlisted reports using parameterized queries."""
 
     def __init__(self, db_connection: sqlite3.Connection) -> None:
+        """Initialize the API handler with a database connection.
+        
+        Parameters:
+        	db_connection (sqlite3.Connection): Database connection used to process API requests.
+        """
         self.db = db_connection
 
     def generate_daily_report(self, report_date: str) -> List[Dict[str, Any]]:
+        """
+        Generate a transaction report for the specified date.
+        
+        Parameters:
+            report_date (str): Date whose transactions should be included.
+        
+        Returns:
+            List[Dict[str, Any]]: Transaction records containing transaction ID, card last-four digits, amount, and customer name.
+        """
         rows = self.db.execute(
             """
             SELECT transaction_id, pan_last4, amount, customer_name
@@ -401,6 +560,19 @@ class ReportGenerator:
     def export_customer_data(
         self, customer_id: int, requesting_customer_id: int
     ) -> Dict[str, Any]:
+        """
+        Export a customer's account details and stored-card metadata.
+        
+        Parameters:
+            customer_id (int): Identifier of the customer whose data is requested.
+            requesting_customer_id (int): Identifier of the customer making the request.
+        
+        Returns:
+            Dict[str, Any]: A mapping containing the customer's account details and stored-card metadata.
+        
+        Raises:
+            PermissionError: If the requesting customer does not match the target customer.
+        """
         if customer_id != requesting_customer_id:
             raise PermissionError("Customer data access denied")
         customer = self.db.execute(
@@ -424,11 +596,29 @@ class APIHandler:
     """Execute account operations with authorization and parameterized SQL."""
 
     def __init__(self, db_connection: sqlite3.Connection) -> None:
+        """Initialize the API handler with a database connection.
+        
+        Parameters:
+        	db_connection (sqlite3.Connection): Database connection used to process API requests.
+        """
         self.db = db_connection
 
     def process_api_request(
         self, request_data: Mapping[str, Any], actor_account_id: str
     ) -> Dict[str, Any]:
+        """
+        Process an account transfer or balance request for an authorized actor.
+        
+        Parameters:
+            request_data (Mapping[str, Any]): Request containing the supported action and its parameters.
+            actor_account_id (str): Account identifier used to authorize the request.
+        
+        Returns:
+            Dict[str, Any]: Result of the requested transfer or balance operation.
+        
+        Raises:
+            ValueError: If the request specifies an unsupported action.
+        """
         action = request_data.get("action")
         if action == "transfer":
             return self._execute_transfer(
@@ -450,6 +640,22 @@ class APIHandler:
         amount: Any,
         actor_account_id: str,
     ) -> Dict[str, str]:
+        """
+        Transfer funds from one account to another after verifying authorization and account validity.
+        
+        Parameters:
+            from_account (str): Account from which funds are transferred.
+            to_account (str): Destination account for the transfer.
+            amount (Any): Amount to transfer.
+            actor_account_id (str): Account identifier of the authorized requester.
+        
+        Returns:
+            Dict[str, str]: A success status and completion message.
+        
+        Raises:
+            PermissionError: If the requester does not own the source account.
+            ValueError: If the amount is invalid, funds are insufficient, or either account is unknown.
+        """
         if from_account != actor_account_id:
             raise PermissionError("Transfer access denied")
         normalized = PaymentProcessor._validate_amount(amount)
@@ -476,6 +682,19 @@ class APIHandler:
     def _get_account_balance(
         self, account_id: str, actor_account_id: str
     ) -> Dict[str, Any]:
+        """
+        Retrieve the balance for an account owned by the requesting actor.
+        
+        Parameters:
+            account_id (str): Identifier of the account whose balance is requested.
+            actor_account_id (str): Identifier of the authenticated actor making the request.
+        
+        Returns:
+            Dict[str, Any]: A mapping containing the account balance, or zero when the account has no record.
+        
+        Raises:
+            PermissionError: If the actor does not own the requested account.
+        """
         if account_id != actor_account_id:
             raise PermissionError("Balance access denied")
         result = self.db.execute(
@@ -487,7 +706,15 @@ class APIHandler:
 def run_payment_batch(
     card_list: Iterable[Mapping[str, Any]], processor: PaymentProcessor
 ) -> List[Dict[str, Any]]:
-    """Process a payment batch without printing or logging cardholder data."""
+    """
+    Process a batch of card payments without exposing cardholder data in logs.
+    
+    Parameters:
+    	card_list (Iterable[Mapping[str, Any]]): Payment records containing card number, CVV, expiry, amount, and customer ID.
+    
+    Returns:
+    	List[Dict[str, Any]]: Safe payment results for each processed card.
+    """
 
     results = [
         processor.process_card_payment(
